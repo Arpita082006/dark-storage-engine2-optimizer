@@ -24,6 +24,7 @@ export interface ScoredCandidate {
   can_fit_full: boolean;
   suggested_qty: number;
   distance: number;
+  distance_unit: 'm';
   score: number;
   breakdown: FactorBreakdown[];
   reason: string;
@@ -60,7 +61,7 @@ export interface RecommendationResponse {
 function describeFactor(factor: FactorBreakdown['factor'], dist: number): string {
   switch (factor) {
     case 'distance':
-      return `close to receiving (${dist.toFixed(1)} units)`;
+      return `close to receiving (${dist.toFixed(1)} m)`;
     case 'utilization':
       return 'good capacity utilization';
     case 'affinity':
@@ -119,7 +120,7 @@ function buildReasonText(
 
   const mentionsDistance = primary.factor === 'distance' || secondary?.factor === 'distance';
   if (!mentionsDistance) {
-    parts.push(distanceTied ? `same distance (${candidate.distance.toFixed(1)} units)` : `${candidate.distance.toFixed(1)} units from receiving`);
+    parts.push(distanceTied ? `same distance (${candidate.distance.toFixed(1)} m)` : `${candidate.distance.toFixed(1)} m from receiving`);
   } else if (rank > 0 && distanceTied) {
     parts.push('same distance as best match');
   }
@@ -240,6 +241,7 @@ export function recommendPlacement(
       can_fit_full: filterRes.can_fit_full,
       suggested_qty: filterRes.suggested_qty,
       distance: dist,
+      distance_unit: 'm',
       score: scoreRes.score,
       breakdown: scoreRes.breakdown,
       reason: ''
@@ -327,7 +329,16 @@ export function recommendPlacement(
 
   return {
     requested_qty: qty,
-    generated_at: new Date().toISOString(),
+    generated_at: new Date().toLocaleString('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true
+}) + ' IST',
     scoring: scoringMeta,
     recommended,
     alternatives,

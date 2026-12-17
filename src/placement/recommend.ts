@@ -57,37 +57,74 @@ export interface RecommendationResponse {
   all_bins?: AllBinsItem[];
 }
 
+function describeFactor(factor: FactorBreakdown['factor'], dist: number): string {
+  switch (factor) {
+    case 'distance':
+      return `close to receiving (${dist.toFixed(1)} units)`;
+    case 'utilization':
+      return 'good capacity utilization';
+    case 'affinity':
+      return 'matches nearby product category';
+    case 'consolidation':
+      return 'supports SKU consolidation';
+    case 'velocity':
+      return 'suited for pick velocity';
+    default:
+      return 'balanced placement';
+  }
+}
+
 function buildReasonText(
-  breakdown: FactorBreakdown[],
-  dist: number,
-  canFitFull: boolean,
-  isConsolidation: boolean
+  candidate: {
+    breakdown: FactorBreakdown[];
+    distance: number;
+    can_fit_full: boolean;
+    current_sku: string | null;
+    current_qty: number;
+    capacity: number;
+    free_capacity: number;
+    level: number;
+  },
+  isConsolidation: boolean,
+  rank: number,
+  recommendedDistance?: number
 ): string {
-  // Sort breakdown by contribution DESC
-  const sorted = [...breakdown].sort((a, b) => b.contribution - a.contribution);
+  const sorted = [...candidate.breakdown].sort((a, b) => b.contribution - a.contribution);
+  const distanceTied = recommendedDistance !== undefined && Math.abs(candidate.distance - recommendedDistance) < 0.001;
+  const primary = (rank > 0 && distanceTied && sorted[0]?.factor === 'distance')
+    ? (sorted.find((f) => f.factor !== 'distance') ?? sorted[0])
+    : sorted[0];
+  const secondary = sorted.find((f) => f.factor !== primary.factor && f.contribution > 0);
+
   const parts: string[] = [];
+  const prefix = rank === 0 ? 'Best match' : `Alternative ${rank}`;
 
   if (isConsolidation) {
     parts.push(
-      canFitFull
-        ? 'Same SKU already stored here and the full quantity fits'
-        : 'Same SKU already stored here'
+      candidate.can_fit_full
+        ? 'same SKU already stored here and full quantity fits'
+        : 'same SKU already stored here with partial-fit capacity'
     );
-  } else {
-    const topFactor = sorted[0];
-    if (topFactor.factor === 'distance') {
-      parts.push(`Shortest distance from receiving (${dist.toFixed(1)} units)`);
-    } else if (topFactor.factor === 'utilization') {
-      parts.push('High capacity utilization');
-    } else if (topFactor.factor === 'affinity') {
-      parts.push('High product category affinity with neighbours');
-    } else {
-      parts.push('Empty bin with optimal location');
+    if (primary.factor !== 'consolidation') {
+      parts.push(describeFactor(primary.factor, candidate.distance));
+    } else if (secondary) {
+      parts.push(describeFactor(secondary.factor, candidate.distance));
     }
+  } else {
+    parts.push(describeFactor(primary.factor, candidate.distance));
+    if (secondary) parts.push(describeFactor(secondary.factor, candidate.distance));
   }
 
-  parts.push(`${dist.toFixed(1)} distance units from receiving`);
-  return parts.join('; ') + '.';
+  parts.push(`level ${candidate.level}, ${candidate.free_capacity}/${candidate.capacity} free`);
+
+  const mentionsDistance = primary.factor === 'distance' || secondary?.factor === 'distance';
+  if (!mentionsDistance) {
+    parts.push(distanceTied ? `same distance (${candidate.distance.toFixed(1)} units)` : `${candidate.distance.toFixed(1)} units from receiving`);
+  } else if (rank > 0 && distanceTied) {
+    parts.push('same distance as best match');
+  }
+
+  return `${prefix}: ${parts.join('; ')}.`;
 }
 
 export function recommendPlacement(
@@ -205,8 +242,9 @@ export function recommendPlacement(
       distance: dist,
       score: scoreRes.score,
       breakdown: scoreRes.breakdown,
-      reason: buildReasonText(scoreRes.breakdown, dist, filterRes.can_fit_full, isConsolidation)
+      reason: ''
     };
+    candidate.reason = buildReasonText(candidate, isConsolidation, 0);
 
     validCandidates.push(candidate);
 
@@ -244,16 +282,34 @@ export function recommendPlacement(
     };
   }
 
-  // Deterministic sorting: score DESC, then bin_code ASC
+  // Deterministic sorting: score DESC, then prefer full fit, closer distance, better level fit, then bin_code
   validCandidates.sort((a, b) => {
-    if (b.score !== a.score) {
-      return b.score - a.score;
-    }
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.can_fit_full !== b.can_fit_full) return Number(b.can_fit_full) - Number(a.can_fit_full);
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    if (a.level !== b.level) return a.level - b.level;
+    if (b.free_capacity !== a.free_capacity) return b.free_capacity - a.free_capacity;
     return a.bin_code.localeCompare(b.bin_code);
   });
 
   const recommended = validCandidates.length > 0 ? validCandidates[0] : null;
-  const alternatives = validCandidates.slice(1, 1 + max_alternatives);
+  const alternatives = validCandidates.slice(1, 1 + max_alternatives).map((candidate, idx) => ({
+    ...candidate,
+    reason: buildReasonText(
+      candidate,
+      Boolean(candidate.current_sku && candidate.current_sku.toUpperCase() === sku.toUpperCase()),
+      idx + 1,
+      recommended?.distance
+    )
+  }));
+
+  if (recommended) {
+    recommended.reason = buildReasonText(
+      recommended,
+      Boolean(recommended.current_sku && recommended.current_sku.toUpperCase() === sku.toUpperCase()),
+      0
+    );
+  }
 
   // Split plan
   const splitPlan: SplitPlanItem[] = [];

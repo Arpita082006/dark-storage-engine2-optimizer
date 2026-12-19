@@ -59,13 +59,20 @@ function getShelfAndLevel(stop: RouteStopInput): { shelfCode: string; level: num
 
 export function planRoute(db: Database.Database, input: RoutePlanInput): RoutePlanOutput {
   const { graph, coords } = loadGraphWithCoords(db);
-  const start = input.start || 'DOCK';
-  const end = input.end || 'PACK';
-  const stops = input.stops || [];
+  const start = typeof input.start === 'string' ? input.start.trim() : '';
+  const end = typeof input.end === 'string' ? input.end.trim() : '';
+  if (!start || !end) {
+    throw new DomainError('VALIDATION_ERROR', 'start and end are required');
+  }
+  const stops = Array.isArray(input.stops) ? input.stops : [];
 
   // 1. Group stops by node -> distinct waypoints
   const stopsByNode = new Map<string, RouteStopInput[]>();
   for (const s of stops) {
+    const key = s?.key;
+    if (key === null || key === undefined || (typeof key === 'string' && key.trim() === '') || (typeof key === 'number' && !Number.isFinite(key))) {
+      throw new DomainError('VALIDATION_ERROR', 'stop key is required');
+    }
     if (!stopsByNode.has(s.node)) {
       stopsByNode.set(s.node, []);
     }
